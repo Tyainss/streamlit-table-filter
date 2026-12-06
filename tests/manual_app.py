@@ -33,7 +33,8 @@ with st.sidebar:
     )
     width = st.selectbox("Width (px)", [None, 300, 500])
     height = st.selectbox("Height (px)", [None, 120, 250])
-    backend = st.radio("DataFrame type", ["pandas", "Polars"])
+    backend = st.radio("Input type", ["pandas", "Polars", "List"])
+    hide_columns = st.checkbox("Hide DataFrame columns")
     st.button(
         "Select preset", on_click=set_table_filter_selection, args=("manual", [3])
     )
@@ -64,7 +65,7 @@ frame = pd.DataFrame(
         ),
     }
 )
-options = frame
+options = ids if backend == "List" else frame
 if backend == "Polars":
     import polars as pl
 
@@ -76,7 +77,8 @@ selected = table_filter(
     options,
     key="manual",
     id_column="id",
-    display_columns=["name", "value"],
+    display_columns=[] if hide_columns else ["name", "value"],
+    format_func=lambda value: f"Item {value}",
     initial_selection=[2, 4],
     column_config={"name": "Item", "value": "Value"},
     search=True,
