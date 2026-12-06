@@ -113,7 +113,12 @@ def table_filter(
     query = ""
     if search:
         query = (
-            st.text_input("Search options", key=f"{state_key}:search")
+            st.text_input(
+                "Search options",
+                key=f"{state_key}:search",
+                placeholder="Search options",
+                label_visibility="collapsed",
+            )
             .strip()
             .casefold()
         )
