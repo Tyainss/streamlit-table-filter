@@ -57,4 +57,3 @@ else:
     st.bar_chart(filtered_sales.groupby("branch")["revenue"].sum())
 
 st.dataframe(filtered_sales, hide_index=True)
-st.caption("Fictional sales data inspired by The Office.")
