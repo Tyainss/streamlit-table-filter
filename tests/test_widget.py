@@ -110,6 +110,60 @@ st.text(str(selected))
     assert_selection(select_rows(app, [1]), "[2]")
 
 
+def test_search_matches_displayed_values_and_preserves_hidden_selection():
+    app = AppTest.from_string("""
+import pandas as pd
+import streamlit as st
+from streamlit_table_filter import table_filter
+
+frame = pd.DataFrame({
+    "id": ["hidden", "b", "c"], "name": ["Zed", "a[1", "C"],
+    "metric": [42, 3, 42], "secret": ["private"] * 3,
+})
+selected = table_filter(
+    frame, key="countries", id_column="id", display_columns=["name", "metric", "secret"],
+    column_config={"secret": None}, initial_selection=["hidden", "b"], search=True,
+)
+st.text(str(selected))
+""").run(timeout=APP_START_TIMEOUT)
+    search = app.text_input[0]
+    assert_selection(search.set_value("  A[  ").run(), "['hidden', 'b']")
+    assert app.dataframe[0].value["name"].tolist() == ["a[1"]
+    assert app.caption[-1].value == "1 of 1 matches selected"
+    assert_selection(select_rows(app, []), "['hidden']")
+    assert_selection(app.text_input[0].set_value("42").run(), "['hidden']")
+    assert app.dataframe[0].value["name"].tolist() == ["Zed", "C"]
+    assert_selection(select_rows(app, [0, 1]), "['hidden', 'c']")
+    for query in ("hidden", "private", "missing"):
+        assert_selection(app.text_input[0].set_value(query).run(), "['hidden', 'c']")
+        assert not app.dataframe
+        assert app.caption[-1].value == "0 of 0 matches selected"
+    assert_selection(app.text_input[0].set_value("").run(), "['hidden', 'c']")
+    assert app.caption[-1].value == "2 of 3 selected"
+
+
+def test_formatted_list_search_returns_ids_and_count_flags_are_independent():
+    app = AppTest.from_string("""
+import streamlit as st
+from streamlit_table_filter import table_filter
+
+global_count = st.checkbox("Global count")
+match_count = st.checkbox("Match count", value=True)
+st.text(str(table_filter(
+    [2, 1], key="values", search=True, format_func=lambda value: f"Item #{value}",
+    show_selection_count=global_count, show_search_count=match_count,
+)))
+""").run(timeout=APP_START_TIMEOUT)
+    assert not app.caption
+    assert_selection(app.text_input[0].set_value("ITEM #1").run(), "[2, 1]")
+    assert app.dataframe[0].value["Value"].tolist() == ["Item #1"]
+    assert [caption.value for caption in app.caption] == ["1 of 1 matches selected"]
+    assert_selection(select_rows(app, []), "[2]")
+    app.checkbox[0].check().run()
+    app.checkbox[1].uncheck().run()
+    assert [caption.value for caption in app.caption] == ["1 of 2 selected"]
+
+
 def assert_selection(app, *expected):
     assert not app.exception
     assert [element.value for element in app.text] == list(expected)

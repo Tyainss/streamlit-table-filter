@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Hashable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal
@@ -39,6 +39,10 @@ def table_filter(
     height: int | Literal["auto", "content", "stretch"] | None = None,
     row_height: int | None = None,
     select_new_options: bool = True,
+    search: bool = False,
+    show_selection_count: bool = True,
+    show_search_count: bool = True,
+    format_func: Callable[[Hashable], str] | None = None,
 ) -> list[Hashable]:
     """Render a checkbox table and return the selected IDs in input order."""
     option_ids, display = _prepare_options(options, id_column, display_columns)
@@ -62,21 +66,58 @@ def table_filter(
         state.option_ids = option_ids
 
     selected = [option_id for option_id in option_ids if state.selection[option_id]]
-    if not option_ids:
+    config = dict(column_config or {})
+    if isinstance(options, list):
+        if label is not None:
+            config.setdefault("Value", label)
+        if format_func is not None:
+            display["Value"] = [format_func(option_id) for option_id in option_ids]
+
+    query = ""
+    if search:
+        query = (
+            st.text_input("Search options", key=f"{state_key}:search")
+            .strip()
+            .casefold()
+        )
+
+    displayed_ids = tuple(option_ids)
+    if query and option_ids:
+        matches = _matching_rows(display, config, query)
+        displayed_ids = tuple(option_ids[index] for index in matches)
+        display = display.iloc[matches].reset_index(drop=True)
+
+    if displayed_ids:
+        _render_grid(
+            state, state_key, displayed_ids, display, config, width, height, row_height
+        )
+    else:
         state.displayed_ids = ()
         state.grid_key = ""
-        st.caption("No options available.")
-        return selected
+        st.caption("No matching options." if option_ids else "No options available.")
 
-    config = dict(column_config or {})
-    if isinstance(options, list) and label is not None:
-        config.setdefault("Value", label)
-
-    _render_grid(
-        state, state_key, tuple(option_ids), display, config, width, height, row_height
-    )
-    st.caption(f"{len(selected)} of {len(option_ids)} selected")
+    if (show_selection_count and (query or option_ids)) or (
+        show_search_count and query
+    ):
+        with st.container(gap=None):
+            if show_selection_count:
+                st.caption(f"{len(selected)} of {len(option_ids)} selected")
+            if show_search_count and query:
+                count = sum(state.selection[option_id] for option_id in displayed_ids)
+                st.caption(f"{count} of {len(displayed_ids)} matches selected")
     return selected
+
+
+def _matching_rows(
+    display: pd.DataFrame, config: Mapping[str, Any], query: str
+) -> list[int]:
+    matches = pd.Series(False, index=display.index)
+    for column in display.columns:
+        if column in config and config[column] is None:
+            continue
+        text = display[column].astype("string").str.casefold()
+        matches |= text.str.contains(query, regex=False, na=False)
+    return matches.to_numpy().nonzero()[0].tolist()
 
 
 def _state_key(key: str) -> str:

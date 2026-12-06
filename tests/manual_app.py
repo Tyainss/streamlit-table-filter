@@ -60,7 +60,8 @@ selected = table_filter(
     display_columns=["name", "value"],
     initial_selection=[2, 4],
     column_config={"name": "Item", "value": "Value"},
+    search=True,
     width=width,
     height=height,
 )
-st.write("Selected IDs (input order):", selected)
+st.text(f"Selected IDs (input order): {selected}")
