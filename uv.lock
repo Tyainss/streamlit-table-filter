@@ -2036,7 +2036,7 @@ dev = [
 requires-dist = [
     { name = "pandas", specifier = ">=1.5.3" },
     { name = "polars", marker = "extra == 'polars'" },
-    { name = "streamlit", specifier = ">=1.40" },
+    { name = "streamlit", specifier = ">=1.60" },
 ]
 provides-extras = ["polars"]
 

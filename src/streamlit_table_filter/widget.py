@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from functools import partial
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
 import pandas as pd
@@ -15,11 +16,9 @@ if TYPE_CHECKING:
 @dataclass
 class _FilterState:
     option_ids: list[Hashable]
-    selected_ids: set[Hashable]
-    editor_key: str = ""
-    editor_table: pd.DataFrame | None = None
-    editor_config: dict[str, Any] | None = None
-    editor_dimensions: tuple[int | None, int | None] = (None, None)
+    selection: dict[Hashable, bool]
+    displayed_ids: tuple[Hashable, ...] = ()
+    grid_key: str = ""
 
 
 def reset_table_filter(key: str) -> None:
@@ -36,9 +35,10 @@ def table_filter(
     label: str | None = None,
     initial_selection: Sequence[Hashable] | None = None,
     column_config: Mapping[str, Any] | None = None,
-    selection_label: str = "Selected",
-    width: int | None = None,
-    height: int | None = None,
+    width: int | Literal["stretch", "content"] | None = None,
+    height: int | Literal["auto", "content", "stretch"] | None = None,
+    row_height: int | None = None,
+    select_new_options: bool = True,
 ) -> list[Hashable]:
     """Render a checkbox table and return the selected IDs in input order."""
     option_ids, display = _prepare_options(options, id_column, display_columns)
@@ -47,87 +47,80 @@ def table_filter(
     state_key = _state_key(key)
     state = st.session_state.get(state_key)
     if state is None:
-        selected_ids = set(option_ids)
-        if initial_selection is not None:
-            selected_ids.intersection_update(initial_selection)
-        state = _FilterState(option_ids, selected_ids)
+        initial = None if initial_selection is None else set(initial_selection)
+        state = _FilterState(
+            option_ids,
+            {
+                option_id: initial is None or option_id in initial
+                for option_id in option_ids
+            },
+        )
         st.session_state[state_key] = state
     elif state.option_ids != option_ids:
-        previous_ids = set(state.option_ids)
-        state.selected_ids = {
-            option_id
-            for option_id in option_ids
-            if option_id in state.selected_ids or option_id not in previous_ids
-        }
+        for option_id in option_ids:
+            state.selection.setdefault(option_id, select_new_options)
         state.option_ids = option_ids
-        state.editor_table = None
 
+    selected = [option_id for option_id in option_ids if state.selection[option_id]]
     if not option_ids:
+        state.displayed_ids = ()
+        state.grid_key = ""
         st.caption("No options available.")
-        return []
-
-    selected_column = "_selected"
-    while selected_column in display.columns:
-        selected_column = f"_{selected_column}"
+        return selected
 
     config = dict(column_config or {})
     if isinstance(options, list) and label is not None:
         config.setdefault("Value", label)
-    config[selected_column] = st.column_config.CheckboxColumn(
-        selection_label, width="small"
+
+    _render_grid(
+        state, state_key, tuple(option_ids), display, config, width, height, row_height
     )
-
-    if (
-        state.editor_table is None
-        or state.editor_key not in st.session_state
-        or state.editor_config != config
-        or state.editor_dimensions != (width, height)
-        or not state.editor_table.iloc[:, 1:].equals(display)
-    ):
-        # Start a fresh editor when its old positional edits no longer apply.
-        checked = [option_id in state.selected_ids for option_id in option_ids]
-        display.insert(0, selected_column, checked)
-        state.editor_table = display
-        state.editor_config = config
-        state.editor_dimensions = (width, height)
-        state.editor_key = f"streamlit_table_filter:editor:{key}:{uuid4().hex}"
-
-    checkbox_key = f"streamlit_table_filter:select_all:{key}"
-    st.session_state[checkbox_key] = len(state.selected_ids) == len(option_ids)
-    st.checkbox(
-        "Select all",
-        key=checkbox_key,
-        on_change=_toggle_all,
-        args=(state_key, checkbox_key),
-    )
-
-    dimensions = {}
-    if width is not None:
-        dimensions["width"] = width
-    if height is not None:
-        dimensions["height"] = height
-
-    st.data_editor(
-        state.editor_table,
-        hide_index=True,
-        disabled=[str(column) for column in state.editor_table.columns[1:]],
-        column_config=config,
-        key=state.editor_key,
-        on_change=_update_selection,
-        args=(state_key, state.editor_key),
-        **dimensions,
-    )
-    st.caption(f"{len(state.selected_ids)} of {len(option_ids)} selected")
-
-    selected = [
-        option_id for option_id in option_ids if option_id in state.selected_ids
-    ]
+    st.caption(f"{len(selected)} of {len(option_ids)} selected")
     return selected
 
 
 def _state_key(key: str) -> str:
-    state_key = f"streamlit_table_filter:state:{key}"
-    return state_key
+    return f"streamlit_table_filter:native_state:{key}"
+
+
+def _render_grid(
+    state: _FilterState,
+    state_key: str,
+    displayed_ids: tuple[Hashable, ...],
+    display: pd.DataFrame,
+    config: dict[str, Any],
+    width: int | Literal["stretch", "content"] | None,
+    height: int | Literal["auto", "content", "stretch"] | None,
+    row_height: int | None,
+) -> None:
+    if state.displayed_ids != displayed_ids or not state.grid_key:
+        state.displayed_ids = displayed_ids
+        state.grid_key = f"{state_key}:grid:{uuid4().hex}"
+
+    if not len(display.columns):
+        # Streamlit 1.60 needs a display column to enable native selection.
+        display = pd.DataFrame({" ": [""] * len(displayed_ids)})
+
+    st.dataframe(
+        display,
+        key=state.grid_key,
+        hide_index=True,
+        column_config=config,
+        width="stretch" if width is None else width,
+        height="auto" if height is None else height,
+        row_height=row_height,
+        selection_mode="multi-row",
+        selection_default={
+            "selection": {
+                "rows": [
+                    index
+                    for index, option_id in enumerate(displayed_ids)
+                    if state.selection[option_id]
+                ]
+            }
+        },
+        on_select=partial(_update_selection, state_key, state.grid_key),
+    )
 
 
 def _prepare_options(
@@ -189,28 +182,11 @@ def _validate_ids(option_ids: list[Hashable]) -> None:
         raise ValueError("Option IDs must be unique.")
 
 
-def _toggle_all(state_key: str, checkbox_key: str) -> None:
-    state = st.session_state[state_key]
-    state.selected_ids = (
-        set(state.option_ids) if st.session_state[checkbox_key] else set()
-    )
-    state.editor_table = None
-
-
-def _update_selection(state_key: str, editor_key: str) -> None:
+def _update_selection(state_key: str, grid_key: str) -> None:
     state = st.session_state.get(state_key)
-    if state is None or state.editor_table is None or state.editor_key != editor_key:
+    if state is None or state.grid_key != grid_key:
         return
 
-    # Streamlit sends the cumulative edits against the table it first rendered.
-    selected_column = state.editor_table.columns[0]
-    checked = state.editor_table[selected_column].tolist()
-    for row_index, changes in st.session_state[editor_key]["edited_rows"].items():
-        if selected_column in changes:
-            checked[row_index] = changes[selected_column]
-
-    state.selected_ids = {
-        option_id
-        for option_id, selected in zip(state.option_ids, checked, strict=True)
-        if selected
-    }
+    rows = set(st.session_state[grid_key]["selection"]["rows"])
+    for index, option_id in enumerate(state.displayed_ids):
+        state.selection[option_id] = index in rows
