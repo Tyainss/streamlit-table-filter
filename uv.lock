@@ -2011,7 +2011,7 @@ wheels = [
 
 [[package]]
 name = "streamlit-table-filter"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
@@ -2036,7 +2036,7 @@ dev = [
 requires-dist = [
     { name = "pandas", specifier = ">=1.5.3" },
     { name = "polars", marker = "extra == 'polars'" },
-    { name = "streamlit", specifier = ">=1.40" },
+    { name = "streamlit", specifier = ">=1.60" },
 ]
 provides-extras = ["polars"]
 

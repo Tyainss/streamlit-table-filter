@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from collections.abc import Hashable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from functools import partial
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
 import pandas as pd
@@ -14,12 +15,42 @@ if TYPE_CHECKING:
 
 @dataclass
 class _FilterState:
-    option_ids: list[Hashable]
-    selected_ids: set[Hashable]
-    editor_key: str = ""
-    editor_table: pd.DataFrame | None = None
-    editor_config: dict[str, Any] | None = None
-    editor_dimensions: tuple[int | None, int | None] = (None, None)
+    option_ids: list[Hashable] | None
+    selection: dict[Hashable, bool]
+    displayed_ids: tuple[Hashable, ...] = ()
+    grid_key: str = ""
+
+
+def get_table_filter_selection(key: str) -> list[Hashable] | None:
+    """Return selected IDs from the latest render, or None before rendering."""
+    state = st.session_state.get(_state_key(key))
+    if state is None or state.option_ids is None:
+        return None
+    return _selected_options(state)
+
+
+def set_table_filter_selection(key: str, selected_ids: Sequence[Hashable]) -> None:
+    """Replace the remembered selection, including IDs that aren't available."""
+    state_key = _state_key(key)
+    selected = set(selected_ids)
+    state = st.session_state.get(state_key)
+    if state is None:
+        st.session_state[state_key] = _FilterState(None, dict.fromkeys(selected, True))
+        return
+
+    if any(
+        state.selection[option_id] != (option_id in selected)
+        for option_id in state.displayed_ids
+    ):
+        state.grid_key = ""
+    state.selection = dict.fromkeys(state.selection, False)
+    state.selection.update(dict.fromkeys(selected, True))
+
+
+def _selected_options(state: _FilterState) -> list[Hashable]:
+    return [
+        option_id for option_id in state.option_ids or () if state.selection[option_id]
+    ]
 
 
 def reset_table_filter(key: str) -> None:
@@ -35,10 +66,18 @@ def table_filter(
     display_columns: Sequence[str] | None = None,
     label: str | None = None,
     initial_selection: Sequence[Hashable] | None = None,
-    column_config: Mapping[str, Any] | None = None,
-    selection_label: str = "Selected",
-    width: int | None = None,
-    height: int | None = None,
+    column_config: Mapping[str | int, Any] | None = None,
+    width: int | Literal["stretch", "content"] | None = None,
+    height: int | Literal["auto", "content", "stretch"] | None = None,
+    row_height: int | None = None,
+    select_new_options: bool = True,
+    search: bool = False,
+    show_selection_count: bool = True,
+    show_search_count: bool = True,
+    format_func: Callable[[Hashable], str] | None = None,
+    on_change: Callable[..., None] | None = None,
+    args: tuple[Any, ...] | None = None,
+    kwargs: Mapping[str, Any] | None = None,
 ) -> list[Hashable]:
     """Render a checkbox table and return the selected IDs in input order."""
     option_ids, display = _prepare_options(options, id_column, display_columns)
@@ -47,87 +86,146 @@ def table_filter(
     state_key = _state_key(key)
     state = st.session_state.get(state_key)
     if state is None:
-        selected_ids = set(option_ids)
-        if initial_selection is not None:
-            selected_ids.intersection_update(initial_selection)
-        state = _FilterState(option_ids, selected_ids)
+        initial = None if initial_selection is None else set(initial_selection)
+        state = _FilterState(
+            option_ids,
+            {
+                option_id: initial is None or option_id in initial
+                for option_id in option_ids
+            },
+        )
         st.session_state[state_key] = state
     elif state.option_ids != option_ids:
-        previous_ids = set(state.option_ids)
-        state.selected_ids = {
-            option_id
-            for option_id in option_ids
-            if option_id in state.selected_ids or option_id not in previous_ids
-        }
+        for option_id in option_ids:
+            state.selection.setdefault(
+                option_id, select_new_options if state.option_ids is not None else False
+            )
         state.option_ids = option_ids
-        state.editor_table = None
 
-    if not option_ids:
-        st.caption("No options available.")
-        return []
-
-    selected_column = "_selected"
-    while selected_column in display.columns:
-        selected_column = f"_{selected_column}"
-
+    selected = _selected_options(state)
     config = dict(column_config or {})
-    if isinstance(options, list) and label is not None:
-        config.setdefault("Value", label)
-    config[selected_column] = st.column_config.CheckboxColumn(
-        selection_label, width="small"
-    )
+    if isinstance(options, list):
+        if label is not None:
+            config.setdefault("Value", label)
+        if format_func is not None:
+            display["Value"] = [format_func(option_id) for option_id in option_ids]
 
-    if (
-        state.editor_table is None
-        or state.editor_key not in st.session_state
-        or state.editor_config != config
-        or state.editor_dimensions != (width, height)
-        or not state.editor_table.iloc[:, 1:].equals(display)
+    query = ""
+    if search:
+        query = (
+            st.text_input(
+                "Search options",
+                key=f"{state_key}:search",
+                placeholder="Search options",
+                label_visibility="collapsed",
+            )
+            .strip()
+            .casefold()
+        )
+
+    displayed_ids = tuple(option_ids)
+    if query and option_ids:
+        matches = _matching_rows(display, config, query)
+        displayed_ids = tuple(option_ids[index] for index in matches)
+        display = display.iloc[matches].reset_index(drop=True)
+
+    if displayed_ids:
+        _render_grid(
+            state,
+            state_key,
+            displayed_ids,
+            display,
+            config,
+            width,
+            height,
+            row_height,
+            on_change,
+            args,
+            kwargs,
+        )
+    else:
+        state.displayed_ids = ()
+        state.grid_key = ""
+        st.caption("No matching options." if option_ids else "No options available.")
+
+    if (show_selection_count and (query or option_ids)) or (
+        show_search_count and query
     ):
-        # Start a fresh editor when its old positional edits no longer apply.
-        checked = [option_id in state.selected_ids for option_id in option_ids]
-        display.insert(0, selected_column, checked)
-        state.editor_table = display
-        state.editor_config = config
-        state.editor_dimensions = (width, height)
-        state.editor_key = f"streamlit_table_filter:editor:{key}:{uuid4().hex}"
-
-    checkbox_key = f"streamlit_table_filter:select_all:{key}"
-    st.session_state[checkbox_key] = len(state.selected_ids) == len(option_ids)
-    st.checkbox(
-        "Select all",
-        key=checkbox_key,
-        on_change=_toggle_all,
-        args=(state_key, checkbox_key),
-    )
-
-    dimensions = {}
-    if width is not None:
-        dimensions["width"] = width
-    if height is not None:
-        dimensions["height"] = height
-
-    st.data_editor(
-        state.editor_table,
-        hide_index=True,
-        disabled=[str(column) for column in state.editor_table.columns[1:]],
-        column_config=config,
-        key=state.editor_key,
-        on_change=_update_selection,
-        args=(state_key, state.editor_key),
-        **dimensions,
-    )
-    st.caption(f"{len(state.selected_ids)} of {len(option_ids)} selected")
-
-    selected = [
-        option_id for option_id in option_ids if option_id in state.selected_ids
-    ]
+        with st.container(gap=None):
+            if show_selection_count:
+                st.caption(f"{len(selected)} of {len(option_ids)} selected")
+            if show_search_count and query:
+                count = sum(state.selection[option_id] for option_id in displayed_ids)
+                st.caption(f"{count} of {len(displayed_ids)} matches selected")
     return selected
 
 
+def _matching_rows(
+    display: pd.DataFrame, config: Mapping[str | int, Any], query: str
+) -> list[int]:
+    matches = pd.Series(False, index=display.index)
+    # Streamlit counts the index as position 0, even when it is hidden.
+    for position, column in enumerate(display.columns, start=1):
+        if config.get(str(column), True) is None or config.get(position, True) is None:
+            continue
+        text = display[column].astype("string").str.casefold()
+        matches |= text.str.contains(query, regex=False, na=False)
+    return matches.to_numpy().nonzero()[0].tolist()
+
+
 def _state_key(key: str) -> str:
-    state_key = f"streamlit_table_filter:state:{key}"
-    return state_key
+    return f"streamlit_table_filter:native_state:{key}"
+
+
+def _render_grid(
+    state: _FilterState,
+    state_key: str,
+    displayed_ids: tuple[Hashable, ...],
+    display: pd.DataFrame,
+    config: dict[str | int, Any],
+    width: int | Literal["stretch", "content"] | None,
+    height: int | Literal["auto", "content", "stretch"] | None,
+    row_height: int | None,
+    on_change: Callable[..., None] | None,
+    args: tuple[Any, ...] | None,
+    kwargs: Mapping[str, Any] | None,
+) -> None:
+    selection_default = None
+    if (
+        state.displayed_ids != displayed_ids
+        or not state.grid_key
+        or state.grid_key not in st.session_state
+    ):
+        state.displayed_ids = displayed_ids
+        state.grid_key = f"{state_key}:grid:{uuid4().hex}"
+        selection_default = {
+            "selection": {
+                "rows": [
+                    index
+                    for index, option_id in enumerate(displayed_ids)
+                    if state.selection[option_id]
+                ]
+            }
+        }
+
+    if not len(display.columns):
+        # Streamlit 1.60 needs a display column to enable native selection.
+        display = pd.DataFrame({" ": [""] * len(displayed_ids)})
+
+    st.dataframe(
+        display,
+        key=state.grid_key,
+        hide_index=True,
+        column_config=config,
+        width="stretch" if width is None else width,
+        height="auto" if height is None else height,
+        row_height=row_height,
+        selection_mode="multi-row",
+        selection_default=selection_default,
+        on_select=partial(
+            _update_selection, state_key, state.grid_key, on_change, args, kwargs
+        ),
+    )
 
 
 def _prepare_options(
@@ -189,28 +287,25 @@ def _validate_ids(option_ids: list[Hashable]) -> None:
         raise ValueError("Option IDs must be unique.")
 
 
-def _toggle_all(state_key: str, checkbox_key: str) -> None:
-    state = st.session_state[state_key]
-    state.selected_ids = (
-        set(state.option_ids) if st.session_state[checkbox_key] else set()
-    )
-    state.editor_table = None
-
-
-def _update_selection(state_key: str, editor_key: str) -> None:
+def _update_selection(
+    state_key: str,
+    grid_key: str,
+    on_change: Callable[..., None] | None,
+    args: tuple[Any, ...] | None,
+    kwargs: Mapping[str, Any] | None,
+) -> None:
     state = st.session_state.get(state_key)
-    if state is None or state.editor_table is None or state.editor_key != editor_key:
+    if state is None or state.grid_key != grid_key:
         return
 
-    # Streamlit sends the cumulative edits against the table it first rendered.
-    selected_column = state.editor_table.columns[0]
-    checked = state.editor_table[selected_column].tolist()
-    for row_index, changes in st.session_state[editor_key]["edited_rows"].items():
-        if selected_column in changes:
-            checked[row_index] = changes[selected_column]
-
-    state.selected_ids = {
-        option_id
-        for option_id, selected in zip(state.option_ids, checked, strict=True)
-        if selected
+    rows = set(st.session_state[grid_key]["selection"]["rows"])
+    selection = {
+        option_id: index in rows for index, option_id in enumerate(state.displayed_ids)
     }
+    changed = any(
+        state.selection[option_id] != checked
+        for option_id, checked in selection.items()
+    )
+    state.selection.update(selection)
+    if changed and on_change is not None:
+        on_change(*(args or ()), **(kwargs or {}))

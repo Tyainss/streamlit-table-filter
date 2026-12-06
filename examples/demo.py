@@ -22,8 +22,6 @@ sales = pd.DataFrame(
     columns=["branch", "employee", "revenue"],
 )
 
-employees = sales.groupby("employee", as_index=False)["revenue"].sum()
-
 with st.sidebar:
     st.header("Filters")
     st.subheader("Branches")
@@ -34,20 +32,22 @@ with st.sidebar:
     )
     st.button("Reset branches", on_click=reset_table_filter, args=("branches",))
 
+    branch_sales = sales[sales["branch"].isin(branches)]
+    employees = branch_sales.groupby("employee", as_index=False)["revenue"].sum()
+
     st.subheader("Salespeople")
     selected_employees = table_filter(
         employees,
         key="employees",
         id_column="employee",
+        search=True,
         column_config={
             "employee": "Employee",
             "revenue": st.column_config.NumberColumn("Revenue ($)", format="%.0f"),
         },
     )
 
-filtered_sales = sales[
-    sales["branch"].isin(branches) & sales["employee"].isin(selected_employees)
-]
+filtered_sales = branch_sales[branch_sales["employee"].isin(selected_employees)]
 
 st.metric("Total revenue", f"${filtered_sales['revenue'].sum():,.0f}")
 
@@ -57,4 +57,3 @@ else:
     st.bar_chart(filtered_sales.groupby("branch")["revenue"].sum())
 
 st.dataframe(filtered_sales, hide_index=True)
-st.caption("Fictional sales data inspired by The Office.")
