@@ -63,8 +63,10 @@ st.text(str(selected))
     assert app.dataframe[0].value.columns.tolist() == ["label", "plays"]
     grid_id = app.dataframe[0].proto.id
     assert_selection(select_rows(app, [1]), "[1]")
-    assert_selection(app.checkbox[1].check().run(), "[1]")
+    app.checkbox[1].check()
+    assert_selection(select_rows(app, [1]), "[1]")
     assert app.dataframe[0].proto.id == grid_id
+    assert app.dataframe[0].proto.selection_default == ""
     assert app.dataframe[0].value["plays"].tolist() == [4, 2]
     assert_selection(app.checkbox[0].check().run(), "[1]")
     assert app.dataframe[0].proto.id != grid_id
@@ -110,19 +112,21 @@ st.text(str(selected))
     assert_selection(select_rows(app, [1]), "[2]")
 
 
-def test_search_matches_displayed_values_and_preserves_hidden_selection():
-    app = AppTest.from_string("""
+@pytest.mark.parametrize("hidden_column", ["secret", 3])
+def test_search_matches_displayed_values_and_preserves_hidden_selection(hidden_column):
+    column_config = {hidden_column: None}
+    app = AppTest.from_string(f"""
 import pandas as pd
 import streamlit as st
 from streamlit_table_filter import table_filter
 
-frame = pd.DataFrame({
+frame = pd.DataFrame({{
     "id": ["hidden", "b", "c"], "name": ["Zed", "a[1", "C"],
     "metric": [42, 3, 42], "secret": ["private"] * 3,
-})
+}})
 selected = table_filter(
     frame, key="countries", id_column="id", display_columns=["name", "metric", "secret"],
-    column_config={"secret": None}, initial_selection=["hidden", "b"], search=True,
+    column_config={column_config!r}, initial_selection=["hidden", "b"], search=True,
 )
 st.text(str(selected))
 """).run(timeout=APP_START_TIMEOUT)
@@ -207,6 +211,27 @@ st.text(str(table_filter([1, 2], key="items")))
         "rows"
     ] == [1]
     assert_selection(select_rows(app, [0]), "[1]")
+
+
+def test_native_grid_restores_selection_when_filter_returns():
+    app = AppTest.from_string("""
+import streamlit as st
+from streamlit_table_filter import table_filter
+
+if st.checkbox("Show filter", value=True):
+    st.text(str(table_filter([1, 2], key="items")))
+""").run(timeout=APP_START_TIMEOUT)
+    assert_selection(select_rows(app, [1]), "[2]")
+    grid_id = app.dataframe[0].proto.id
+    assert app.dataframe[0].proto.selection_default == ""
+
+    app.checkbox[0].uncheck().run()
+    assert not app.dataframe
+    assert_selection(app.checkbox[0].check().run(), "[2]")
+    assert app.dataframe[0].proto.id != grid_id
+    assert json.loads(app.dataframe[0].proto.selection_default)["selection"][
+        "rows"
+    ] == [1]
 
 
 def test_callback_runs_before_rerun_only_for_changed_user_selection():

@@ -66,7 +66,7 @@ def table_filter(
     display_columns: Sequence[str] | None = None,
     label: str | None = None,
     initial_selection: Sequence[Hashable] | None = None,
-    column_config: Mapping[str, Any] | None = None,
+    column_config: Mapping[str | int, Any] | None = None,
     width: int | Literal["stretch", "content"] | None = None,
     height: int | Literal["auto", "content", "stretch"] | None = None,
     row_height: int | None = None,
@@ -156,11 +156,12 @@ def table_filter(
 
 
 def _matching_rows(
-    display: pd.DataFrame, config: Mapping[str, Any], query: str
+    display: pd.DataFrame, config: Mapping[str | int, Any], query: str
 ) -> list[int]:
     matches = pd.Series(False, index=display.index)
-    for column in display.columns:
-        if column in config and config[column] is None:
+    # Streamlit counts the index as position 0, even when it is hidden.
+    for position, column in enumerate(display.columns, start=1):
+        if config.get(str(column), True) is None or config.get(position, True) is None:
             continue
         text = display[column].astype("string").str.casefold()
         matches |= text.str.contains(query, regex=False, na=False)
@@ -176,7 +177,7 @@ def _render_grid(
     state_key: str,
     displayed_ids: tuple[Hashable, ...],
     display: pd.DataFrame,
-    config: dict[str, Any],
+    config: dict[str | int, Any],
     width: int | Literal["stretch", "content"] | None,
     height: int | Literal["auto", "content", "stretch"] | None,
     row_height: int | None,
@@ -184,9 +185,23 @@ def _render_grid(
     args: tuple[Any, ...] | None,
     kwargs: Mapping[str, Any] | None,
 ) -> None:
-    if state.displayed_ids != displayed_ids or not state.grid_key:
+    selection_default = None
+    if (
+        state.displayed_ids != displayed_ids
+        or not state.grid_key
+        or state.grid_key not in st.session_state
+    ):
         state.displayed_ids = displayed_ids
         state.grid_key = f"{state_key}:grid:{uuid4().hex}"
+        selection_default = {
+            "selection": {
+                "rows": [
+                    index
+                    for index, option_id in enumerate(displayed_ids)
+                    if state.selection[option_id]
+                ]
+            }
+        }
 
     if not len(display.columns):
         # Streamlit 1.60 needs a display column to enable native selection.
@@ -201,15 +216,7 @@ def _render_grid(
         height="auto" if height is None else height,
         row_height=row_height,
         selection_mode="multi-row",
-        selection_default={
-            "selection": {
-                "rows": [
-                    index
-                    for index, option_id in enumerate(displayed_ids)
-                    if state.selection[option_id]
-                ]
-            }
-        },
+        selection_default=selection_default,
         on_select=partial(
             _update_selection, state_key, state.grid_key, on_change, args, kwargs
         ),
