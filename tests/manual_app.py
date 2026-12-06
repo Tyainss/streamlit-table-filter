@@ -5,7 +5,12 @@ from importlib.util import find_spec
 import pandas as pd
 import streamlit as st
 
-from streamlit_table_filter import reset_table_filter, table_filter
+from streamlit_table_filter import (
+    get_table_filter_selection,
+    reset_table_filter,
+    set_table_filter_selection,
+    table_filter,
+)
 
 st.title("Table filter - manual tests")
 
@@ -22,6 +27,12 @@ with st.sidebar:
     width = st.selectbox("Width (px)", [None, 300, 500])
     height = st.selectbox("Height (px)", [None, 120, 250])
     backend = st.radio("DataFrame type", ["pandas", "Polars"])
+    st.button(
+        "Select preset", on_click=set_table_filter_selection, args=("manual", [3])
+    )
+    st.button(
+        "Clear selection", on_click=set_table_filter_selection, args=("manual", [])
+    )
     st.button("Reset selection", on_click=reset_table_filter, args=("manual",))
 
 ids = {
@@ -53,6 +64,7 @@ if backend == "Polars":
     options = pl.from_pandas(frame)
 
 st.caption("Initial selection: IDs 2 and 4. Reset restores it for available IDs.")
+st.text(f"Selection before rendering: {get_table_filter_selection('manual')}")
 selected = table_filter(
     options,
     key="manual",

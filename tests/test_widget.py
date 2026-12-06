@@ -164,6 +164,51 @@ st.text(str(table_filter(
     assert [caption.value for caption in app.caption] == ["1 of 2 selected"]
 
 
+def test_setter_before_render_and_replacement_of_remembered_ids():
+    app = AppTest.from_string("""
+import streamlit as st
+from streamlit_table_filter import (
+    get_table_filter_selection, reset_table_filter, set_table_filter_selection, table_filter,
+)
+
+if "seeded" not in st.session_state:
+    set_table_filter_selection("cities", ["B", "D"])
+    st.session_state.seeded = True
+st.text(str(get_table_filter_selection("cities")))
+mode = st.selectbox("Options", ["base", "expanded", "empty"])
+options = {"base": ["A", "B"], "expanded": ["A", "D", "E"], "empty": []}
+st.button("Preset", on_click=set_table_filter_selection, args=("cities", ["B", "F"]))
+st.button("Clear", on_click=set_table_filter_selection, args=("cities", []))
+st.button("Reset", on_click=reset_table_filter, args=("cities",))
+st.text(str(table_filter(options[mode], key="cities", initial_selection=["A"])))
+""").run(timeout=APP_START_TIMEOUT)
+    assert_selection(app, "None", "['B']")
+    assert_selection(app.selectbox[0].select("expanded").run(), "['B']", "['D', 'E']")
+    assert_selection(app.button[0].click().run(), "[]", "[]")
+    assert_selection(app.selectbox[0].select("base").run(), "[]", "['B']")
+    assert_selection(app.button[1].click().run(), "[]", "[]")
+    assert_selection(app.selectbox[0].select("expanded").run(), "[]", "[]")
+    assert_selection(app.button[2].click().run(), "None", "['A']")
+    assert_selection(app.selectbox[0].select("empty").run(), "['A']", "[]")
+    assert_selection(app.run(), "[]", "[]")
+
+
+def test_setter_reseeds_native_selection_on_the_same_rows():
+    app = AppTest.from_string("""
+import streamlit as st
+from streamlit_table_filter import set_table_filter_selection, table_filter
+st.button("Preset", on_click=set_table_filter_selection, args=("items", [2]))
+st.text(str(table_filter([1, 2], key="items")))
+""").run(timeout=APP_START_TIMEOUT)
+    grid_id = app.dataframe[0].proto.id
+    assert_selection(app.button[0].click().run(), "[2]")
+    assert app.dataframe[0].proto.id != grid_id
+    assert json.loads(app.dataframe[0].proto.selection_default)["selection"][
+        "rows"
+    ] == [1]
+    assert_selection(select_rows(app, [0]), "[1]")
+
+
 def assert_selection(app, *expected):
     assert not app.exception
     assert [element.value for element in app.text] == list(expected)

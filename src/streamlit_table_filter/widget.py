@@ -15,10 +15,42 @@ if TYPE_CHECKING:
 
 @dataclass
 class _FilterState:
-    option_ids: list[Hashable]
+    option_ids: list[Hashable] | None
     selection: dict[Hashable, bool]
     displayed_ids: tuple[Hashable, ...] = ()
     grid_key: str = ""
+
+
+def get_table_filter_selection(key: str) -> list[Hashable] | None:
+    """Return selected IDs from the latest render, or None before rendering."""
+    state = st.session_state.get(_state_key(key))
+    if state is None or state.option_ids is None:
+        return None
+    return _selected_options(state)
+
+
+def set_table_filter_selection(key: str, selected_ids: Sequence[Hashable]) -> None:
+    """Replace the remembered selection, including IDs that aren't available."""
+    state_key = _state_key(key)
+    selected = set(selected_ids)
+    state = st.session_state.get(state_key)
+    if state is None:
+        st.session_state[state_key] = _FilterState(None, dict.fromkeys(selected, True))
+        return
+
+    if any(
+        state.selection[option_id] != (option_id in selected)
+        for option_id in state.displayed_ids
+    ):
+        state.grid_key = ""
+    state.selection = dict.fromkeys(state.selection, False)
+    state.selection.update(dict.fromkeys(selected, True))
+
+
+def _selected_options(state: _FilterState) -> list[Hashable]:
+    return [
+        option_id for option_id in state.option_ids or () if state.selection[option_id]
+    ]
 
 
 def reset_table_filter(key: str) -> None:
@@ -62,10 +94,12 @@ def table_filter(
         st.session_state[state_key] = state
     elif state.option_ids != option_ids:
         for option_id in option_ids:
-            state.selection.setdefault(option_id, select_new_options)
+            state.selection.setdefault(
+                option_id, select_new_options if state.option_ids is not None else False
+            )
         state.option_ids = option_ids
 
-    selected = [option_id for option_id in option_ids if state.selection[option_id]]
+    selected = _selected_options(state)
     config = dict(column_config or {})
     if isinstance(options, list):
         if label is not None:
