@@ -75,6 +75,9 @@ def table_filter(
     show_selection_count: bool = True,
     show_search_count: bool = True,
     format_func: Callable[[Hashable], str] | None = None,
+    on_change: Callable[..., None] | None = None,
+    args: tuple[Any, ...] | None = None,
+    kwargs: Mapping[str, Any] | None = None,
 ) -> list[Hashable]:
     """Render a checkbox table and return the selected IDs in input order."""
     option_ids, display = _prepare_options(options, id_column, display_columns)
@@ -123,7 +126,17 @@ def table_filter(
 
     if displayed_ids:
         _render_grid(
-            state, state_key, displayed_ids, display, config, width, height, row_height
+            state,
+            state_key,
+            displayed_ids,
+            display,
+            config,
+            width,
+            height,
+            row_height,
+            on_change,
+            args,
+            kwargs,
         )
     else:
         state.displayed_ids = ()
@@ -167,6 +180,9 @@ def _render_grid(
     width: int | Literal["stretch", "content"] | None,
     height: int | Literal["auto", "content", "stretch"] | None,
     row_height: int | None,
+    on_change: Callable[..., None] | None,
+    args: tuple[Any, ...] | None,
+    kwargs: Mapping[str, Any] | None,
 ) -> None:
     if state.displayed_ids != displayed_ids or not state.grid_key:
         state.displayed_ids = displayed_ids
@@ -194,7 +210,9 @@ def _render_grid(
                 ]
             }
         },
-        on_select=partial(_update_selection, state_key, state.grid_key),
+        on_select=partial(
+            _update_selection, state_key, state.grid_key, on_change, args, kwargs
+        ),
     )
 
 
@@ -257,11 +275,25 @@ def _validate_ids(option_ids: list[Hashable]) -> None:
         raise ValueError("Option IDs must be unique.")
 
 
-def _update_selection(state_key: str, grid_key: str) -> None:
+def _update_selection(
+    state_key: str,
+    grid_key: str,
+    on_change: Callable[..., None] | None,
+    args: tuple[Any, ...] | None,
+    kwargs: Mapping[str, Any] | None,
+) -> None:
     state = st.session_state.get(state_key)
     if state is None or state.grid_key != grid_key:
         return
 
     rows = set(st.session_state[grid_key]["selection"]["rows"])
-    for index, option_id in enumerate(state.displayed_ids):
-        state.selection[option_id] = index in rows
+    selection = {
+        option_id: index in rows for index, option_id in enumerate(state.displayed_ids)
+    }
+    changed = any(
+        state.selection[option_id] != checked
+        for option_id, checked in selection.items()
+    )
+    state.selection.update(selection)
+    if changed and on_change is not None:
+        on_change(*(args or ()), **(kwargs or {}))

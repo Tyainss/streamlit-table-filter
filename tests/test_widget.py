@@ -209,6 +209,43 @@ st.text(str(table_filter([1, 2], key="items")))
     assert_selection(select_rows(app, [0]), "[1]")
 
 
+def test_callback_runs_before_rerun_only_for_changed_user_selection():
+    app = AppTest.from_string("""
+import streamlit as st
+from streamlit_table_filter import (
+    get_table_filter_selection, reset_table_filter, set_table_filter_selection, table_filter,
+)
+
+def changed(label, *, suffix):
+    st.session_state.events.append((label, get_table_filter_selection("cities"), suffix))
+
+if "events" not in st.session_state:
+    st.session_state.events = []
+st.text(str(st.session_state.events))
+extra = st.checkbox("Add an option")
+st.button("Preset", on_click=set_table_filter_selection, args=("cities", ["Madrid"]))
+st.button("Reset", on_click=reset_table_filter, args=("cities",))
+options = ["Lisbon", "Madrid", "Porto"] if extra else ["Lisbon", "Madrid"]
+st.text(str(table_filter(
+    options, key="cities", search=True, on_change=changed,
+    args=("selection",), kwargs={"suffix": "done"},
+)))
+""").run(timeout=APP_START_TIMEOUT)
+    assert_selection(app, "[]", "['Lisbon', 'Madrid']")
+    assert_selection(
+        app.text_input[0].set_value("Lisbon").run(), "[]", "['Lisbon', 'Madrid']"
+    )
+    assert_selection(select_rows(app, [0]), "[]", "['Lisbon', 'Madrid']")
+    event = "[('selection', ['Madrid'], 'done')]"
+    assert_selection(select_rows(app, []), event, "['Madrid']")
+    assert_selection(select_rows(app, []), event, "['Madrid']")
+    assert_selection(app.checkbox[0].check().run(), event, "['Madrid', 'Porto']")
+    assert_selection(app.button[0].click().run(), event, "['Madrid']")
+    assert_selection(
+        app.button[1].click().run(), event, "['Lisbon', 'Madrid', 'Porto']"
+    )
+
+
 def assert_selection(app, *expected):
     assert not app.exception
     assert [element.value for element in app.text] == list(expected)

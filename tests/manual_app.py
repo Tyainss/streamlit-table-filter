@@ -12,6 +12,13 @@ from streamlit_table_filter import (
     table_filter,
 )
 
+
+def count_selection_changes() -> None:
+    st.session_state.selection_changes = (
+        st.session_state.get("selection_changes", 0) + 1
+    )
+
+
 st.title("Table filter - manual tests")
 
 with st.sidebar:
@@ -73,7 +80,10 @@ selected = table_filter(
     initial_selection=[2, 4],
     column_config={"name": "Item", "value": "Value"},
     search=True,
+    on_change=count_selection_changes,
     width=width,
     height=height,
 )
 st.text(f"Selected IDs (input order): {selected}")
+
+st.text(f"Selection callbacks: {st.session_state.get('selection_changes', 0)}")
