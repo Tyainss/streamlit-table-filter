@@ -1,5 +1,10 @@
 # streamlit-table-filter
 
+[![PyPI](https://img.shields.io/pypi/v/streamlit-table-filter)](https://pypi.org/project/streamlit-table-filter/)
+[![Python](https://img.shields.io/python/required-version-toml?tomlFilePath=https%3A%2F%2Fraw.githubusercontent.com%2FTyainss%2Fstreamlit-table-filter%2Fmain%2Fpyproject.toml)](https://pypi.org/project/streamlit-table-filter/)
+[![Live Demo](https://img.shields.io/badge/Live_Demo-FF4B4B?logo=streamlit&logoColor=white)](https://st-table-filter-demo.streamlit.app/)
+[![Streamlit Gallery](https://img.shields.io/badge/Streamlit_Gallery-555555?logo=streamlit&logoColor=FF4B4B)](https://streamlit.io/components?q=Streamlit+Table+Filter)
+
 A table-based alternative to Streamlit's multiselect widget.
 
 I like building dashboards in Streamlit, but I've never been a big fan of Streamlit's multiselect widget for long lists. With `streamlit-table-filter`, you can scan your options, see a count or total next to each one, and pick rows with checkboxes. The filter also remembers your choices when another filter changes which options are available.

@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "streamlit-table-filter"
 version = "0.2.0"
-description = "A table-based multi-select filter for Streamlit apps."
+description = "A table-based alternative filter to Streamlit's multiselect for easier filtering for long lists."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -21,6 +21,10 @@ dependencies = ["pandas>=1.5.3", "streamlit>=1.60"]
 
 [project.urls]
 Repository = "https://github.com/Tyainss/streamlit-table-filter"
+Demo = "https://st-table-filter-demo.streamlit.app/"
+"Streamlit Gallery" = "https://streamlit.io/components?q=Streamlit+Table+Filter"
+Issues = "https://github.com/Tyainss/streamlit-table-filter/issues"
+Changelog = "https://github.com/Tyainss/streamlit-table-filter/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 polars = ["polars"]
